@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr
     bot_name: str
+    telegram_proxy: SecretStr | None = None
     campus_web_app_url: HttpUrl | None = None
     use_webhook: bool = False
 

@@ -1,8 +1,8 @@
 from email import message
-import sys
 from os import getenv
 
 from aiogram import Bot, Dispatcher
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 
 from aiogram.utils.i18n import I18n
@@ -68,7 +68,12 @@ async def main() -> None:
     club_repo = ClubRepositoryPostgres(pg_connection)
     i18n = I18n(path="translations", default_locale="ru", domain="messages")
 
-    bot = Bot(settings.bot_token.get_secret_value(), parse_mode=ParseMode.HTML)
+    proxy = settings.telegram_proxy.get_secret_value() if settings.telegram_proxy else None
+    bot = Bot(
+        settings.bot_token.get_secret_value(),
+        session=AiohttpSession(proxy=proxy or None),
+        parse_mode=ParseMode.HTML,
+    )
     dp = Dispatcher()
     locale = Localization(i18n)
     locale.setup(dp)
@@ -90,4 +95,3 @@ async def main() -> None:
         pg_connection.close()
         scheduler.shutdown()
         await bot.session.close()
-        sys.exit(0)

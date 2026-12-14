@@ -17,11 +17,15 @@ DEMO = os.getenv("CAMPUS_DEMO") == "1"
 CURATORS = {item.strip() for item in os.getenv("CAMPUS_CURATORS", "").split(",")}
 INSTANCE = os.getenv("CAMPUS_INSTANCE", "")
 COURSES = {"design", "ml", "python", "startup", "analytics", "media"}
+COURSE_IMAGES = {'graphic-design', 'touchdesigner', 'ml', 'analytics', 'gamedev', 'ctf', 'flutter', 'design', 'frontend'}
+COURSES.update(COURSE_IMAGES)
+IMAGE_PATHS = {f"/course-images/{name}.jpg" for name in COURSE_IMAGES | {"stf"}}
 LESSONS = 3
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/splash.jpg": ("splash.jpg", "image/jpeg"),
 }
 
 
@@ -74,36 +78,82 @@ def initialize():
                 student TEXT NOT NULL, course TEXT NOT NULL, body TEXT NOT NULL, grade INTEGER,
                 feedback TEXT, PRIMARY KEY (student, course)
             );
+            CREATE TABLE IF NOT EXISTS portfolio (
+                student TEXT NOT NULL, slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 3),
+                title TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY (student, slot)
+            );
             CREATE TABLE IF NOT EXISTS teams (
                 id INTEGER PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS applications (
                 team INTEGER NOT NULL, student TEXT NOT NULL, PRIMARY KEY (team, student)
             );
+            CREATE TABLE IF NOT EXISTS registrations (
+                student TEXT, event TEXT, name TEXT, team TEXT, role TEXT, university TEXT,
+                PRIMARY KEY (student, event)
+            );
+            CREATE TABLE IF NOT EXISTS team_details (
+                team INTEGER PRIMARY KEY, event TEXT, capacity INTEGER, roles TEXT
+            );
+            CREATE TABLE IF NOT EXISTS grade_history (
+                id INTEGER PRIMARY KEY, student TEXT, course TEXT, grader TEXT,
+                grade INTEGER, feedback TEXT, date TEXT DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE IF NOT EXISTS announcements (
                 id INTEGER PRIMARY KEY, body TEXT NOT NULL
             );
         """)
+
+        if DEMO:
+            db.executemany("INSERT OR IGNORE INTO students(id, name) VALUES (?, ?)", [
+                ("preview-ilya", "Илья"), ("preview-dmitry", "Дмитрий Орлов"),
+                ("preview-maria", "Мария Лебедева"),
+            ])
+            db.executemany("INSERT OR IGNORE INTO teams(id, owner, name, description) VALUES (?, ?, ?, ?)", [
+                (-1, "preview-ilya", "Pixel & Code", "Создаём помощника для студентов университета."),
+                (-2, "preview-maria", "Data Lab", "Аналитика, ML и продукт"),
+            ])
+            db.executemany("INSERT OR IGNORE INTO team_details VALUES (?, ?, ?, ?)", [
+                (-1, "hack", 5, "Дизайнер, Python, ML"),
+                (-2, "hack", 5, "Аналитик, ML, Продакт"),
+            ])
 
 
 def state(db, student, curator):
     profile = dict(db.execute("SELECT * FROM students WHERE id=?", (student,)).fetchone())
     profile.update(
         curator=curator,
+        demo=DEMO,
+        registrations=[row["event"] for row in db.execute(
+            "SELECT event FROM registrations WHERE student=?", (student,)
+        )],
+        registration_details=[row["event"] for row in db.execute(
+            "SELECT event FROM registrations WHERE student=? AND university<>''", (student,)
+        )],
+        grade_history=[dict(row) for row in db.execute(
+            "SELECT * FROM grade_history WHERE student=? ORDER BY id DESC", (student,)
+        )],
         courses={row["course"]: row["progress"] for row in db.execute(
             "SELECT course, progress FROM courses WHERE student=?", (student,)
         )},
         submissions=[dict(row) for row in db.execute(
             "SELECT course, body, grade, feedback FROM submissions WHERE student=?", (student,)
         )],
+        portfolio=[dict(row) for row in db.execute(
+            "SELECT slot, title, url FROM portfolio WHERE student=? ORDER BY slot", (student,)
+        )],
         teams=[dict(row) for row in db.execute("""
             SELECT teams.*, students.name AS captain,
+                   COALESCE(d.event, 'hack') AS event, COALESCE(d.capacity, 5) AS capacity,
+                   COALESCE(d.roles, '') AS roles,
                    EXISTS(SELECT 1 FROM applications WHERE team=teams.id AND student=?) AS applied
-            FROM teams JOIN students ON students.id=teams.owner ORDER BY teams.id DESC
+            FROM teams JOIN students ON students.id=teams.owner LEFT JOIN team_details d ON d.team=teams.id ORDER BY teams.id DESC
         """, (student,))],
         announcements=[row["body"] for row in db.execute("SELECT body FROM announcements ORDER BY id DESC")],
     )
     for team in profile["teams"]:
+        if DEMO and team["id"] in {-1, -2}:
+            team["filled"] = 2 if team["id"] == -1 else 3
         if team["owner"] == student:
             team["applicants"] = [row["name"] for row in db.execute("""
                 SELECT students.name FROM applications JOIN students ON students.id=applications.student
@@ -130,6 +180,21 @@ def change(db, student, curator, data):
     action, course = data.get("action"), data.get("course")
     if action == "enroll" and course in COURSES:
         db.execute("INSERT OR IGNORE INTO courses(student, course) VALUES (?, ?)", (student, course))
+    elif action == "portfolio":
+        works = []
+        for slot in range(1, 4):
+            title_key, url_key = f"title{slot}", f"url{slot}"
+            if data.get(title_key) == "" and data.get(url_key) == "":
+                continue
+            title = required_text(data, title_key, 100)
+            url = required_text(data, url_key, 2048)
+            link = urlsplit(url)
+            if (link.scheme != "https" or not link.hostname or link.username is not None
+                    or "\\" in url or any(char.isspace() or ord(char) < 32 for char in url)):
+                raise ValueError("Укажите ссылку на работу, которая начинается с https://.")
+            works.append((student, slot, title, url))
+        db.execute("DELETE FROM portfolio WHERE student=?", (student,))
+        db.executemany("INSERT INTO portfolio(student, slot, title, url) VALUES (?, ?, ?, ?)", works)
     elif action == "theme":
         if course != "base" and not db.execute(
             "SELECT 1 FROM courses WHERE student=? AND course=?", (student, course)
@@ -154,15 +219,34 @@ def change(db, student, curator, data):
             WHERE submissions.grade IS NULL
         """, (student, course, body)).rowcount:
             raise ValueError("Работа уже оценена.")
-    elif action == "register":
+    elif action == "register_hack":
+        db.execute("""INSERT OR IGNORE INTO registrations(student, event, name, team, role, university)
+                      SELECT id, 'hack', name, '', '', '' FROM students WHERE id=?""", (student,))
         db.execute("UPDATE students SET registered=1 WHERE id=?", (student,))
+    elif action == "register":
+        event = required_text(data, "event", 30)
+        if event not in {"hack", "workshop", "design-class"}:
+            raise ValueError("Мероприятие недоступно.")
+        fields = [required_text(data, key, 100) for key in ("name", "team", "role", "university")]
+        db.execute("""INSERT INTO registrations VALUES (?, ?, ?, ?, ?, ?)
+                      ON CONFLICT(student, event) DO UPDATE SET
+                        name=excluded.name, team=excluded.team, role=excluded.role,
+                        university=excluded.university""", (student, event, *fields))
+        if event == "hack":
+            db.execute("UPDATE students SET registered=1 WHERE id=?", (student,))
     elif action in {"team", "apply"}:
-        if not db.execute("SELECT registered FROM students WHERE id=?", (student,)).fetchone()[0]:
-            raise ValueError("Сначала зарегистрируйтесь на хакатон.")
         if action == "team":
-            db.execute("INSERT INTO teams(owner, name, description) VALUES (?, ?, ?)", (
+            event = required_text(data, "event", 30)
+            capacity = data.get("capacity")
+            if event not in {"hack", "workshop", "design-class"} or type(capacity) is not int or not 2 <= capacity <= 50:
+                raise ValueError("Выберите мероприятие и размер команды от 2 до 50.")
+            roles = required_text(data, "roles", 200)
+            if not 1 <= len([role for role in roles.split(",") if role.strip()]) <= 4:
+                raise ValueError("Укажите до четырёх ролей через запятую.")
+            team = db.execute("INSERT INTO teams(owner, name, description) VALUES (?, ?, ?)", (
                 student, required_text(data, "name", 60), required_text(data, "description", 500)
-            ))
+            )).lastrowid
+            db.execute("INSERT INTO team_details VALUES (?, ?, ?, ?)", (team, event, capacity, roles))
         elif not db.execute("""
             INSERT OR IGNORE INTO applications(team, student)
             SELECT id, ? FROM teams WHERE id=? AND owner<>?
@@ -176,6 +260,9 @@ def change(db, student, curator, data):
             grade, required_text(data, "feedback", 2000), data.get("student"), course
         )).rowcount:
             raise ValueError("Работа недоступна.")
+        db.execute("""INSERT INTO grade_history(student, course, grader, grade, feedback)
+                      SELECT ?, ?, name, ?, ? FROM students WHERE id=?""",
+                   (data.get("student"), course, grade, data["feedback"].strip(), student))
     elif curator and action == "announce":
         db.execute("INSERT INTO announcements(body) VALUES (?)", (required_text(data, "body", 2000),))
     else:
@@ -203,6 +290,8 @@ class CampusHandler(BaseHTTPRequestHandler):
             self.json(200, {"app": "itam-campus", "instance": INSTANCE})
             return
         entry = FILES.get(path)
+        if path in IMAGE_PATHS:
+            entry = (path.lstrip("/"), "image/jpeg")
         if entry is None:
             self.send_error(404)
             return

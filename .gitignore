@@ -6,3 +6,4 @@ __pycache__/
 /campus/*.sqlite3*
 /.venv/
 /.campus-run/
+/contrib/

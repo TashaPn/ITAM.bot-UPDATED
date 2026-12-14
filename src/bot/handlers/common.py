@@ -27,6 +27,14 @@ from repositories.users.models import TelegramUser
 router: tp.Final[Router] = Router(name="common")
 
 
+def main_menu_markup(message: types.Message, settings: Settings) -> types.InlineKeyboardMarkup:
+    url = settings.campus_web_app_url
+    return menu_keyboard(
+        show_campus=message.chat.type == "private",
+        campus_url=str(url) if url else None,
+    )
+
+
 @router.message(CommandStart())
 async def command_start_handler(
     message: types.Message,
@@ -65,10 +73,8 @@ async def command_start_handler(
     await asyncio.sleep(0.5)
     await message.answer(
         text = _("Текст главного меню"),
-        reply_markup=menu_keyboard()
+        reply_markup=main_menu_markup(message, settings),
     )
-    if settings.campus_web_app_url and message.chat.type == "private":
-        await open_campus(message, settings)
 
 
 @router.message(Command("campus"), F.chat.type == "private")
@@ -79,46 +85,40 @@ async def open_campus(message: types.Message, settings: Settings) -> None:
 
     await send_welcome(message, str(settings.campus_web_app_url))
 
+
+@router.callback_query(F.data == "campus:unavailable")
+async def campus_unavailable(callback: types.CallbackQuery) -> None:
+    await callback.answer("Campus пока недоступен. Попробуйте позже.", show_alert=True)
+
+
 #handle menu via replyKeyboard
 @router.message(F.text == "🏠 Главное меню")
-async def menu_handler(message: types.Message) -> None:
+async def menu_handler(message: types.Message, settings: Settings) -> None:
     await message.answer(
         text=_("Текст главного меню"),
-        reply_markup=menu_keyboard(),
+        reply_markup=main_menu_markup(message, settings),
     )
 
 
 @router.callback_query(MainMenuCallback.filter(F.next_menu_prefix == "menu"))
-async def menu_callbacks(callback: types.CallbackQuery) -> None:
+async def menu_callbacks(callback: types.CallbackQuery, settings: Settings) -> None:
     msg_text = _("Текст главного меню")
-    markup = menu_keyboard()
-    if not callback.message:
-        await callback.answer(
-            text=msg_text,
-            reply_markup=markup,
-        )
-    else:
-        await callback.message.edit_text(msg_text, reply_markup=markup)
-        await callback.answer()
+    if isinstance(callback.message, types.Message):
+        await callback.message.edit_text(msg_text, reply_markup=main_menu_markup(callback.message, settings))
+    await callback.answer()
 
 
 @router.callback_query(MainMenuCallback.filter(F.next_menu_prefix == "help"))
-async def help_callbacks(callback: types.CallbackQuery) -> None:
+async def help_callbacks(callback: types.CallbackQuery, settings: Settings) -> None:
     msg_text = _("""Текст помощи на /help для главного меню""")
-    markup = menu_keyboard()
-    if not callback.message:
-        await callback.answer(
-            text=msg_text,
-            reply_markup=markup,
-        )
-    else:
-        await callback.message.edit_text(msg_text, reply_markup=markup)
-        await callback.answer()
+    if isinstance(callback.message, types.Message):
+        await callback.message.edit_text(msg_text, reply_markup=main_menu_markup(callback.message, settings))
+    await callback.answer()
 
 
 @router.message(Command("help", prefix="/"))
-async def help_handler(message: types.Message) -> None:
+async def help_handler(message: types.Message, settings: Settings) -> None:
     await message.answer(
         _("""Текст помощи на /help для главного меню"""),
-        reply_markup=menu_keyboard(),
+        reply_markup=main_menu_markup(message, settings),
     )

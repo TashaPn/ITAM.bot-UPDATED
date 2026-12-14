@@ -1,2 +1,3 @@
 psycopg2-binary
 -r base.txt
+aiofiles>=23.2,<27

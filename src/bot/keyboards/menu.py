@@ -32,7 +32,7 @@ def base_menu_reply_key() -> types.ReplyKeyboardMarkup:
     button = types.KeyboardButton(text='🏠 Главное меню')
     return types.ReplyKeyboardMarkup(resize_keyboard=True, keyboard=[[button]])
 
-def menu_keyboard() -> types.InlineKeyboardMarkup:
+def menu_keyboard(*, show_campus: bool = False, campus_url: str | None = None) -> types.InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         types.InlineKeyboardButton(
@@ -58,12 +58,15 @@ def menu_keyboard() -> types.InlineKeyboardMarkup:
             callback_data=MainMenuCallback(next_menu_prefix="profile").pack(),
         ),
     )
-    # builder.row(
-    #     types.InlineKeyboardButton(
-    #         text=_("🆘 Что это такое?"),
-    #         callback_data=MainMenuCallback(next_menu_prefix="help").pack(),
-    #     ),
-    # )
+    if show_campus:
+        if campus_url:
+            builder.row(types.InlineKeyboardButton(
+                text="Вход в приложение", web_app=types.WebAppInfo(url=campus_url)
+            ))
+        else:
+            builder.row(types.InlineKeyboardButton(
+                text="Вход в приложение", callback_data="campus:unavailable"
+            ))
 
     return builder.as_markup()
 
