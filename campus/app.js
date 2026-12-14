@@ -256,7 +256,6 @@ function render() {
   document.documentElement.dataset.theme = theme;
   const themeName = theme === "ml" ? "ML" : courseVisuals[theme]?.[0] || "Базовая";
   const themeBar = `<button class="theme-bar" data-view="themes"><span><i aria-hidden="true"></i>Тема: ${themeName}</span><span>Изменить ›</span></button>`;
-  document.querySelector(".preview-chrome").hidden = !profile.demo;
   document.querySelector("#avatar").textContent = profile.name.charAt(0).toUpperCase();
   const parent = {
     club: "clubs", clubCourse: "clubs", course: "courses", lesson: "courses", assignment: "courses", submitted: "courses",
